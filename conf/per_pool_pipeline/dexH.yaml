@@ -1,0 +1,5 @@
+defaults:
+  - default
+pool: dexH
+id: 17
+dex: dex

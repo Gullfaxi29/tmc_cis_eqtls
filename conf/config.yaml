@@ -1,0 +1,463 @@
+defaults:
+  - per_pool_pipeline@A: A
+  - per_pool_pipeline@B: B
+  - per_pool_pipeline@C: C
+  - per_pool_pipeline@D: D
+  - per_pool_pipeline@E: E
+  - per_pool_pipeline@F: F
+  - per_pool_pipeline@G: G
+  - per_pool_pipeline@H: H
+  - per_pool_pipeline@I: I
+  - per_pool_pipeline@dexA: dexA
+  - per_pool_pipeline@dexB: dexB
+  - per_pool_pipeline@dexC: dexC
+  - per_pool_pipeline@dexD: dexD
+  - per_pool_pipeline@dexE: dexE
+  - per_pool_pipeline@dexF: dexF
+  - per_pool_pipeline@dexG: dexG
+  - per_pool_pipeline@dexH: dexH
+  - per_pool_pipeline@dexI: dexI
+
+gtf:
+  _target_: scapula.data.read_gtf
+  filepath: /data/menzies_projects/hewittlab/share/_data/10x_ref_data/10x_GRCh38/refdata-gex-GRCh38-2020-A/genes/genes.gtf
+
+aggregated_pools:
+  _target_: scapula.data.read_or_instantiate
+  _recursive_: False
+  read_cfg:
+    _target_: scapula.data.safe_read_h5ad
+    filename: /scratch/alexb2/menzies_projects/hewittlab/_data/tmc.aggregated_pools.h5ad
+  instantiate_cfg:
+    _target_: scapula.data.write
+    adata: 
+      _target_: scapula.data.aggregate_adatas
+      adatas:
+        A: ${A.preprocessed_pool_data}
+        B: ${B.preprocessed_pool_data}
+        C: ${C.preprocessed_pool_data}
+        D: ${D.preprocessed_pool_data}
+        E: ${E.preprocessed_pool_data}
+        F: ${F.preprocessed_pool_data}
+        G: ${G.preprocessed_pool_data}
+        H: ${H.preprocessed_pool_data}
+        I: ${I.preprocessed_pool_data}
+        dexA: ${dexA.preprocessed_pool_data}
+        dexB: ${dexB.preprocessed_pool_data}
+        dexC: ${dexC.preprocessed_pool_data}
+        dexD: ${dexD.preprocessed_pool_data}
+        dexE: ${dexE.preprocessed_pool_data}
+        dexF: ${dexF.preprocessed_pool_data}
+        dexG: ${dexG.preprocessed_pool_data}
+        dexH: ${dexH.preprocessed_pool_data}
+        dexI: ${dexI.preprocessed_pool_data}
+      agg_label: pool
+      _convert_: object
+      keep_var_columns: 
+        - feature_types
+        - genome
+        - gene_name
+        - Start
+        - End
+        - Chromosome
+    path: ${..read_cfg.filename}
+
+tmc_chen_var_overlap:
+  _target_: scapula.data.get_var_overlap
+  adatas:
+    - ${aggregate_pp.high_mt_filter}
+    - ${chen_2025_data.TM_tissue}
+  column: gene_id
+
+chen_2025_data:
+  raw:
+    _target_: scapula.data.merge_into_adata_meta
+    meta_key: var
+    data_in: ${gtf}
+    adata:
+      _target_: scapula.data.rewind_to_raw
+      adata:
+        _target_: scanpy.read_h5ad
+        filename: /data/menzies_projects/hewittlab/share/_data/chen_2025_sc_htmc/chen_2025_scRNAseq.h5ad
+    merge_kwargs:
+      how: left
+      'left_index': True
+      'right_on': 'gene_id'
+  qc_calculations:
+    _target_: scapula.pp.qc_wrapper
+    adata: ${..raw}
+    expr_type: counts
+    var_type: genes
+    gene_name_column: feature_name
+    patterns:
+      mt: ^MT-
+  min_genes_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_cells
+    adata: ${..qc_calculations}
+    min_genes: 150
+  min_cells_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_genes
+    adata: ${..min_genes_filter}
+    min_cells: 5
+  high_mt_filter:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${..min_cells_filter}
+    column: pct_counts_mt
+    op: le
+    value: 10
+  TM_tissue:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${..high_mt_filter}
+    column: tissue
+    op: eq
+    value: 'eye trabecular meshwork'
+  overlapping_var:
+    _target_: scapula.pp.filter_adata_var
+    adata: ${..TM_tissue}
+    column: gene_id
+    op: in
+    value: ${tmc_chen_var_overlap}
+  normalised_counts:
+    _target_: scapula.data.inplace_wrapper
+    func: scanpy.pp.normalize_total
+    adata: ${..overlapping_var}
+    target_sum: 1e6
+  log1p_transform:
+    _target_: scanpy.pp.log1p
+    _args_:
+      - ${...normalised_counts}
+    copy: True
+  hvg_identified:
+    _target_: scapula.data.inplace_wrapper
+    func: scanpy.pp.highly_variable_genes
+    adata: ${..log1p_transform}
+    n_top_genes: 2000
+  pca_calculated:
+    _target_: scanpy.tl.pca
+    _args_:
+      - ${...hvg_identified}
+    copy: True
+    use_highly_variable: False
+  nearest_neighbors_calculated:
+    _target_: scanpy.pp.neighbors
+    adata: ${..pca_calculated}
+    copy: True
+  umap_calculated:
+    _target_: scapula.data.read_or_instantiate
+    _recursive_: False
+    read_cfg:
+      _target_: scapula.data.safe_read_h5ad
+      filename: /scratch/alexb2/menzies_projects/hewittlab/_data/chen_2025_data.umap_calculated.h5ad
+    instantiate_cfg:
+      _target_: scapula.data.write
+      adata:
+        _target_: scanpy.tl.umap
+        adata: ${....nearest_neighbors_calculated}
+        copy: True
+      path: ${..read_cfg.filename}
+
+aggregate_pp:
+  exclude_samples:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${...aggregated_pools}
+    column: sampleid
+    op: ~in
+    value: 
+      - HTMC-21
+      - HTMC-22
+      - HTMC-27
+      - HTMC-33
+      - HTMC-35
+      - HTMC-51
+      - HTMC-54
+      - HTMC-62
+      - HTMC-65
+      - HTMC-71
+      - HTMC-76
+  qc_calculations:
+    _target_: scapula.pp.qc_wrapper
+    adata: ${..exclude_samples}
+    expr_type: counts
+    var_type: genes
+    patterns:
+      mt: ^MT-
+  min_genes_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_cells
+    adata: ${..qc_calculations}
+    min_genes: 150
+  min_cells_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_genes
+    adata: ${..min_genes_filter}
+    min_cells: 5
+  high_mt_filter:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${..min_cells_filter}
+    column: pct_counts_mt
+    op: le
+    value: 10
+  overlapping_var:
+    _target_: scapula.pp.filter_adata_var
+    adata: ${..high_mt_filter}
+    column: gene_id
+    op: in
+    value: ${tmc_chen_var_overlap}
+  normalised_counts:
+    _target_: scapula.data.inplace_wrapper
+    func: scanpy.pp.normalize_total
+    # raw counts are copied here in case output from this pipe is brought into
+    # the memento eqtl pipeline, which requires raw counts in a layer named 'X'
+    adata:
+      _target_: scapula.data.copy_layer
+      adata: ${...overlapping_var}
+      layer_name: 'X'
+      new_layer_name: 'raw_counts'
+    target_sum: 1e6
+  log1p_transform:
+    _target_: scanpy.pp.log1p
+    _args_:
+      - ${...normalised_counts}
+    copy: True
+  hvg_identified:
+    _target_: scapula.data.inplace_wrapper
+    func: scanpy.pp.highly_variable_genes
+    adata: ${..log1p_transform}
+    n_top_genes: 2000
+  ingested:
+    _target_: scapula.pp.scanpy_ingest_wrapper
+    adata: ${..hvg_identified}
+    adata_ref: ${chen_2025_data.umap_calculated}
+    var_column: gene_id
+    obs:
+      - cell_type
+    inplace: True
+  pca_calculated:
+    _target_: scanpy.tl.pca
+    _args_:
+      - ${...hvg_identified}
+    copy: True
+    use_highly_variable: False
+  nearest_neighbors_calculated:
+    _target_: scanpy.pp.neighbors
+    adata: ${..pca_calculated}
+    copy: True
+  umap_calculated:
+    _target_: scapula.data.write
+    adata:
+      _target_: scanpy.tl.umap
+      adata: ${...nearest_neighbors_calculated}
+      copy: True
+    path:
+  
+eqtl_pipeline:
+  genotyping:
+    _target_: pandas.DataFrame.transpose
+    _args_:
+      - _target_: pandas.read_parquet
+        path: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/eqtls/genotypes_cpar.parquet
+  variants:
+    _target_: pandas.read_parquet
+    path: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/eqtls/snps_cpar.parquet
+  candidates:
+    _target_: pandas.DataFrame.set_index
+    _args_:
+      - _target_: pandas.read_parquet
+        path: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/eqtls/cis_gene_snp_pairs_cpar.parquet
+    keys: gene_id
+  prs:
+    _target_: scapula.data.rename_df_columns
+    df:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/tfguinan/raw_data/HTMC_gsa_idfilter_summary_final_missing_interpolated.txt
+      sep: '\t'
+      usecols:
+        - IID
+        - PRS(Centile)
+      engine: python
+    map_dict:
+      IID: sampleid
+      PRS(Centile): PRS_centile
+  trained_peer_factors:
+    _target_: pandas.merge
+    left:
+        _target_: pandas.read_csv
+        filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/eqtls/scAPULA_outputs/HTMC_EQTL_PREP_NODEX/HTMC_coarse_nodex_pseudobulk.sampleids
+        index_col: False
+        header:
+        names:
+          - sampleid 
+    right:
+      _target_: pandas.DataFrame.rename
+      _args_:
+        - _target_: pandas.DataFrame.transpose
+          _args_:
+            - _target_: pandas.read_csv
+              filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/eqtls/peer_factors/peer_5-age_sex_cellspersampleid_526_iter/X.csv
+              index_col: False
+              header: 
+      columns:
+        0: age
+        1: sex
+        2: cells_per_sampleid
+        3: PEER1
+        4: PEER2
+        5: PEER3
+        6: PEER4
+        7: PEER5
+    left_index: True
+    right_index: True
+  covariates:
+    _target_: pandas.DataFrame.set_index
+    _args_:
+      - _target_: pandas.merge
+        how: left
+        left: ${eqtl_pipeline.trained_peer_factors}
+        right: ${eqtl_pipeline.prs}
+        'on': sampleid
+    keys: sampleid  
+  global_filters:
+    relevant_chromosomes:
+      _target_: scapula.pp.filter_adata_var
+      adata: ${aggregate_pp.high_mt_filter}
+      column: Chromosome
+      op: in
+      value: ["1","2","3","4","5","6","7","8","9","10","11","12","13","14","15","16","17","18","19","20","21","22"]
+    exclude_doublets:
+      _target_: scapula.pp.filter_adata_obs
+      adata: ${..relevant_chromosomes}
+      column: droplet_type
+      op: in
+      value: 
+        - SNG
+    treatment:
+      _target_: scapula.pp.filter_adata_obs
+      adata: ${..exclude_doublets}
+      column: treatment
+      op: in
+      value: 
+        - nodex
+    cell_classification:
+      _target_: scapula.pp.filter_adata_obs
+      adata: ${..treatment}
+      column: predicted_cell_type_coarse
+      op: in
+      value: 
+        - trabecular meshwork cell
+    cell_classification_confidence:
+      _target_: scapula.pp.filter_adata_obs
+      adata: ${..cell_classification}
+      column: cell_type_conf_score_coarse
+      op: ge
+      value: 0.80
+  memento_input:
+    _target_: scapula.data.read_or_instantiate
+    _recursive_: False
+    read_cfg:
+      _target_: scapula.data.safe_read_h5ad
+      filename: /scratch/alexb2/menzies_projects/hewittlab/_data/memento_input.h5ad
+    instantiate_cfg:
+      _target_: scapula.data.write
+      adata: 
+        _target_: scapula.data.reset_adata_index
+        adata: ${eqtl_pipeline.global_filters.cell_classification_confidence}
+        key: var
+        drop_old: True
+        drop_new: False
+        new_index_columns: gene_id
+      path: ${..read_cfg.filename}
+  memento_1d_estimation:
+    _target_: scapula.data.read_or_instantiate
+    _recursive_: False
+    read_cfg:
+      _target_: scapula.data.safe_read_h5ad
+      filename: /scratch/alexb2/menzies_projects/hewittlab/_data/memento_1d_estimates.h5ad
+    instantiate_cfg:
+      _target_: scapula.data.write
+      adata:
+        _target_: scapula.eqtls.memento_1d_moments
+        _convert_: object
+        adata: ${eqtl_pipeline.memento_input}
+        group_columns:
+          - sampleid
+      path: ${..read_cfg.filename}
+  memento_eqtls:
+    _target_: scapula.data.read_or_instantiate
+    _recursive_: False
+    read_cfg:
+      _target_: scapula.data.safe_read_parquet
+      filename: /u/alexb2/menzies_projects/hewittlab/_data/HTMC/cis_eqtls_w_PRS.parquet
+    instantiate_cfg:
+      _target_: scapula.data.to_parquet
+      df:
+        _target_: scapula.eqtls.memento_eqtl
+        adata: ${eqtl_pipeline.memento_1d_estimation}
+        treatment: ${eqtl_pipeline.genotyping}
+        covariate: ${eqtl_pipeline.covariates}
+        treatment_for_gene: ${eqtl_pipeline.candidates}
+        covariate_for_gene: 
+        sample_column: sampleid
+        estimator_type: hyper_relative
+        num_blocks: 20
+      path: ${..read_cfg.filename}
+
+celltypist_training:
+  chen_2025:
+    coarse:
+      _target_: scapula.annotation.train_celltypist_model
+      adata: ${chen_2025_data.training_input}
+      output_path: /data/menzies_projects/hewittlab/share/_analyses/eqtls_htmc/output/BUILD_CELLTYPIST_CHEN/celltypist_chen_2025_scRNAseq_model1.pkl
+      cell_annotation_column: cell_type
+      n_cells: 100000
+      n_jobs: 1
+      max_iters: 300
+      use_SGD: False
+      hvg: True
+      feature_selection_iters: 100
+      top_gene_number: 300
+      self_evaluate: True
+      plot_path: /data/menzies_projects/hewittlab/share/_analyses/eqtls_htmc/output/BUILD_CELLTYPIST_CHEN/plots/celltypist_chen_2025_scRNAseq_model1
+    fine:
+      _target_: scapula.annotation.train_celltypist_model
+      adata: ${chen_2025_data.training_input}
+      output_path: /data/menzies_projects/hewittlab/share/_analyses/eqtls_htmc/output/BUILD_CELLTYPIST_CHEN/celltypist_chen_2025_scRNAseq_model1_fine.pkl
+      cell_annotation_column: cell_type_fine
+      n_cells: 100000
+      n_jobs: 1
+      max_iters: 300
+      use_SGD: False
+      hvg: True
+      feature_selection_iters: 100
+      top_gene_number: 300
+      self_evaluate: True
+      plot_path: /data/menzies_projects/hewittlab/share/_analyses/eqtls_htmc/output/BUILD_CELLTYPIST_CHEN/plots/celltypist_chen_2025_scRNAseq_model2
+  
+peer_factor_estimation:
+  unit_variance_scaling:
+    _target_: scapula.pp.scale
+    adata: ${...aggregate_plots.log1p_transform}
+    save_previous_as:
+  filter_majority_null_expression:
+    _target_: scapula.pp.filter_genes_in_groups
+    adata: ${..unit_variance_scaling}
+    groupby_columns: 
+      - sampleid
+    min_percentage_cells : 0.10
+  export_pseudobulk:
+    _target_: scapula.data.export_pseudobulk_matrix
+    adata: ${..filter_majority_null_expression}
+    path_fstring: /u/alexb2/menzies_projects/hewittlab/_data/test_pseudobulk.csv
+    sample_columns: 
+      - sampleid
+    covariate_columns:
+      - age
+      - sex
+      - cells_per_sampleid
+
+
+
+
+
+

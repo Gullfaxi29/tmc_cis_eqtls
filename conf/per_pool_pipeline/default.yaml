@@ -1,0 +1,252 @@
+pool: ???
+id: ???
+dex: ???
+metadata:
+  sequencing_saturation:
+    _target_: scapula.data.rename_df_columns
+    df:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/tfguinan/preprocessing_pipeline_out/HTMC_pool-${....pool}_GRCh38/HTMC_pool-${....pool}_GRCh38_count/outs/metrics_summary.csv
+      usecols: 
+        - Sequencing Saturation
+    map_dict:
+      Sequencing Saturation: sequencing_saturation
+  demuxlet:
+    _target_: scapula.data.rename_df_columns
+    df:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/tfguinan/preprocessing_pipeline_out/HTMC_pool-${....pool}_GRCh38/HTMC_pool-${....pool}_GRCh38_demuxlet_default_allbc/HTMC_pool-${....pool}_GRCh38_dmx.best
+      sep: '\t'
+      engine: python
+      usecols:
+        - 'BARCODE'
+        - 'DROPLET.TYPE'
+        - 'SNG.BEST.GUESS'
+    map_dict:
+      BARCODE: 'barcode'
+      DROPLET.TYPE: 'droplet_type'
+      SNG.BEST.GUESS: 'sampleid'
+  sample_covariates:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/raw/HTMC/sample_age_sex.csv
+  gt_principle_components:
+    _target_: scapula.data.rename_df_columns
+    df:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_analyses/HTMC/tfguinan/genotyping/genotyping/raw/PCA.eigenvec
+      sep: '\s+'
+      engine: python
+    map_dict:
+      '#IID': sampleid
+  scpred_van_zyl:
+    _target_: scapula.data.rename_df_columns
+    df:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/cell_classification/scpred.csv
+      usecols:
+          - "cell_id"
+          - X2_scpred_prediction
+          - X2_scpred_no_rejection
+          - X2_scpred_max
+    map_dict:
+      X2_scpred_prediction: scpred_prediction
+      X2_scpred_no_rejection: scpred_no_rejection
+      X2_scpred_max: scpred_max
+  celltypist_chen:
+    coarse:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/cell_classification/scAPULA_outputs/HTMC_CELLTYPIST_CHEN/celltypist_chen_2025_scRNAseq_model1_map.csv
+      header: 0
+      _convert_: object
+      names:
+        - predicted_cell_type_coarse
+        - over_clustering
+        - predicted_cell_type_mv_coarse
+        - cell_type_conf_score_coarse
+        - barcode
+        - pool
+    fine:
+      _target_: pandas.read_csv
+      filepath_or_buffer: /data/menzies_projects/hewittlab/share/_data/HTMC/alexb2/cell_classification/scAPULA_outputs/HTMC_CELLTYPIST_CHEN/celltypist_chen_2025_scRNAseq_model2_map.csv
+      header: 0
+      names:
+        - cell_id
+        - predicted_cell_type_fine
+        - over_clustering
+        - predicted_cell_type_mv_fine
+        - cell_type_conf_score_fine
+
+raw_data:
+  _target_: scapula.data.reset_adata_index
+  adata:
+    _target_: scapula.data.add_constant_obs_columns
+    adata:
+      _target_: scapula.data.reset_adata_index
+      adata:
+        _target_: scanpy.read_10x_h5
+        filename: /data/menzies_projects/hewittlab/share/_data/HTMC/tfguinan/preprocessing_pipeline_out/HTMC_pool-${.....pool}_GRCh38/HTMC_pool-${.....pool}_GRCh38_cellbender/HTMC_pool-${.....pool}_GRCh38_filtered.h5
+      key: var
+      drop_old: True
+      drop_new: True
+      _convert_: object
+      old_index_names:
+        - gene_name
+      new_index_columns: gene_ids
+    columns:
+      #id: ${....id}
+      treatment: ${....dex}
+      pool: ${....pool}
+  key: obs
+  drop_old: False
+  _convert_: object
+  old_index_names:
+    - barcode
+
+metadata_merge_in:
+  sequencing_saturation:
+    _target_: scapula.pp.saturation_to_capture_rate
+    adata:
+      _target_: scapula.data.merge_into_adata_meta
+      adata: ${....raw_data}
+      meta_key: obs
+      data_in: ${....metadata.sequencing_saturation}
+      merge_kwargs:
+        how: cross
+    chemistry: v3
+  demuxlet:
+    _target_: scapula.data.merge_into_adata_meta
+    adata: ${..sequencing_saturation}
+    meta_key: obs
+    data_in: ${...metadata.demuxlet}
+    merge_kwargs:
+      how: left
+      left_on: barcode
+      right_on: barcode
+  sample_covariates:
+    _target_: scapula.pp.count_cells_per_group
+    adata:
+      _target_: scapula.data.merge_into_adata_meta
+      adata: ${...demuxlet}
+      meta_key: obs
+      data_in: ${....metadata.sample_covariates}
+      merge_kwargs:
+        how: left
+        'on': sampleid
+    groupby_columns:
+      - sampleid
+  gt_pcs:
+    _target_: scapula.data.merge_into_adata_meta
+    adata: ${..sample_covariates}
+    meta_key: obs
+    data_in: ${...metadata.gt_principle_components}
+    merge_kwargs:
+      how: left
+      'on': sampleid
+  cell_classifications:
+    _target_: scapula.data.merge_into_adata_meta
+    adata: ${..gt_pcs}
+    meta_key: obs
+    data_in: ${...metadata.celltypist_chen.coarse}
+    _convert_: object
+    merge_kwargs:
+      how: left
+      'on':
+        - pool
+        - barcode
+  gene_info:
+    _target_: scapula.data.merge_into_adata_meta
+    meta_key: var
+    data_in: ${gtf}
+    adata: ${..cell_classifications}
+    merge_kwargs:
+      how: left
+      'left_index': True
+      'right_on': gene_id
+
+all_metadata_merged:
+  _target_: scapula.data.identity
+  obj: ${..metadata_merge_in.gene_info}
+
+qc:
+  doublet_filter:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${...all_metadata_merged}
+    column: droplet_type
+    op: in
+    value: 
+      - SNG
+      - DBL
+      - AMB
+  qc_calculations:
+    _target_: scapula.pp.qc_wrapper
+    adata: ${..doublet_filter}
+    expr_type: counts_in_pool
+    var_type: genes
+    patterns:
+      mt: ^MT-
+  min_genes_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_cells
+    adata: ${..qc_calculations}
+    min_genes: 150
+  min_cells_filter:
+    _target_: scapula.pp.scanpy_pp_wrapper
+    method_name: filter_genes
+    adata: ${..min_genes_filter}
+    min_cells: 5
+  high_mt_filter:
+    _target_: scapula.pp.filter_adata_obs
+    adata: ${..min_cells_filter}
+    column: pct_counts_in_pool_mt
+    op: le
+    value: 20
+
+all_qc_applied:
+  _target_: scapula.data.identity
+  obj: ${..qc.high_mt_filter}
+
+final_wrangling:
+  obs_index_set:
+    _target_: scapula.data.reset_adata_index
+    adata: ${...all_qc_applied}
+    key: obs
+    drop_old: True
+    drop_new: True
+    _convert_: object
+    new_index_columns:
+      - pool
+      - barcode
+  var_index_set:
+    _target_: scapula.data.reset_adata_index
+    adata: ${..obs_index_set}
+    key: var
+    drop_old: True
+    drop_new: True
+    _convert_: object
+    new_index_columns:
+      - gene_id
+  drop_irrelevant_columns:
+    _target_: scapula.data.drop_columns
+    adata: ${..var_index_set}
+    key: obs
+    columns:
+      - over_clustering
+      - predicted_cell_type_mv_coarse
+      - n_genes_by_counts_in_pool
+      - log1p_n_genes_by_counts_in_pool
+      - total_counts_in_pool
+      - log1p_total_counts_in_pool
+      - pct_counts_in_pool_in_top_50_genes
+      - pct_counts_in_pool_in_top_100_genes
+      - pct_counts_in_pool_in_top_200_genes
+      - pct_counts_in_pool_in_top_500_genes
+      - total_counts_in_pool_mt
+      - log1p_total_counts_in_pool_mt
+      - pct_counts_in_pool_mt
+      - n_genes
+
+
+preprocessed_pool_data:
+  _target_: scapula.data.write
+  adata: ${..final_wrangling.drop_irrelevant_columns}
+  path:

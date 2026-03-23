@@ -1,0 +1,5 @@
+defaults:
+  - default
+pool: dexE
+id: 14
+dex: dex

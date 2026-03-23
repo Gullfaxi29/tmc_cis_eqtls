@@ -1,0 +1,5 @@
+defaults:
+  - default
+pool: H
+id: 8
+dex: nodex

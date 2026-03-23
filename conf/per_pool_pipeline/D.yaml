@@ -1,0 +1,5 @@
+defaults:
+  - default
+pool: D
+id: 4
+dex: nodex

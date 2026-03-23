@@ -1,0 +1,3 @@
+[submodule "scAPULA"]
+	path = scAPULA
+	url = git@github.com:Gullfaxi29/scAPULA.git
